@@ -76,6 +76,17 @@ void test_reset() {
   TEST_ASSERT_EQUAL_FLOAT(0.0f, controller.update(0.0f, 0.0f, 0.02f));
 }
 
+// integralMmS() donne la part intégrale : P + intégrale = correction (hors saturation).
+void test_integral_getter() {
+  HeadingController controller;
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, controller.integralMmS());
+  const float correction = controller.update(1.0f, 0.0f, 0.02f);
+  TEST_ASSERT_FLOAT_WITHIN(0.0001f, HEADING_KI_MM_S_PER_DEG_S * 1.0f * 0.02f, controller.integralMmS());
+  TEST_ASSERT_FLOAT_WITHIN(0.0001f, correction, HEADING_KP_MM_S_PER_DEG * 1.0f + controller.integralMmS());
+  controller.reset();
+  TEST_ASSERT_EQUAL_FLOAT(0.0f, controller.integralMmS());
+}
+
 int runAllTests() {
   UNITY_BEGIN();
   RUN_TEST(test_heading_from_wheels);
@@ -86,6 +97,7 @@ int runAllTests() {
   RUN_TEST(test_output_is_limited);
   RUN_TEST(test_anti_windup);
   RUN_TEST(test_reset);
+  RUN_TEST(test_integral_getter);
   return UNITY_END();
 }
 

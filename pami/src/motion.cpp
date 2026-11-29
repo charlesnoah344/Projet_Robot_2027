@@ -25,6 +25,10 @@ bool faulty = false;
 float targetMm = 0.0f;
 float turnSign = 1.0f;                     // TURN : +1 = vers la gauche, -1 = vers la droite
 float cruiseSpeedMmS = DRIVE_SPEED_MM_S;   // DRIVE : vitesse de croisière de ce mouvement
+// Cap VOULU, dans le repère de l'odométrie (D025). Une rotation le fixe, une ligne droite le tient.
+// Pourquoi : chaque rotation dépasse sa cible de quelques degrés (glissade au freinage, T028). Si la
+// ligne suivante gardait son propre cap de départ, ces erreurs s'additionnaient à chaque virage.
+float targetHeadingDeg = 0.0f;
 
 // Compteurs des encodeurs au début du mouvement, et au cycle précédent.
 int32_t startLeftTicks = 0;
@@ -38,7 +42,7 @@ SpeedController leftController(LEFT_MOTOR_DEADBAND_PCT, LEFT_MOTOR_PCT_PER_MM_S)
 SpeedController rightController(RIGHT_MOTOR_DEADBAND_PCT, RIGHT_MOTOR_PCT_PER_MM_S);
 HeadingController headingController;  // ligne droite : garde l'angle à 0 (PI, logic/heading_controller.h)
 WheelCommand requested;  // {0, 0} : arrêt
-
+HeadingDebug lastHeading;  // dernier calcul du régulateur d'angle, pour le banc test_trajectoire
 uint32_t stallStartMs = 0;  // début d'une suspicion de roue bloquée (0 = aucune)
 uint32_t stillSinceMs = 0;  // SETTLE : début de l'immobilité des roues (0 = elles bougent encore)
 
@@ -183,14 +187,24 @@ void update(uint32_t nowMs, bool commandBlocked) {
     }
     profileSpeedMmS = nextProfileSpeed(profileSpeedMmS, remainingMm, cruiseSpeedMmS, dtS);
     // Ligne droite (contrôle polaire) : u_d = profil en trapèze, u_θ = régulateur d'angle (PI).
-    // Angle voulu : 0° (on garde le cap du début de la ligne). Droite = u_d + u_θ, gauche = u_d - u_θ.
-    const float headingDeg = headingFromWheelsDeg(leftMm, rightMm, WHEEL_BASE_MM);
+    // Angle voulu : le cap voulu (D025), pas le cap du début de la ligne. Si la rotation d'avant a
+    // dépassé de 4°, la ligne commence avec 4° d'erreur et les rattrape.
+    // Droite = u_d + u_θ, gauche = u_d - u_θ.
+    // normalizeDeg : écart toujours entre -180 et +180° (179° et -179° ne sont qu'à 2° l'un de l'autre).
+    const float headingDeg = normalizeDeg(odometry.pose().headingDeg - targetHeadingDeg);
     const float headingCorrectionMmS = headingController.update(0.0f, headingDeg, dtS);
     leftTargetMmS = profileSpeedMmS - headingCorrectionMmS;
     rightTargetMmS = profileSpeedMmS + headingCorrectionMmS;
     // Jamais de roue en arrière en ligne droite (safety le refuserait).
     leftTargetMmS = fmaxf(leftTargetMmS, 0.0f);
     rightTargetMmS = fmaxf(rightTargetMmS, 0.0f);
+    // Pour le banc : on garde ce calcul (aucun effet sur la commande).
+    lastHeading.cycle++;
+    lastHeading.headingDeg = headingDeg;
+    lastHeading.correctionMmS = headingCorrectionMmS;
+    lastHeading.integralMmS = headingController.integralMmS();
+    lastHeading.leftTargetMmS = leftTargetMmS;
+    lastHeading.rightTargetMmS = rightTargetMmS;
   } else {  // Mode::TURN
     // Rotation vers la gauche : la roue droite avance, la gauche recule, d'autant.
     const float arcDoneMm = turnSign * (rightMm - leftMm) / 2.0f;
@@ -230,10 +244,20 @@ void turnAngle(float angleDeg) {
   turnSign = (angleDeg >= 0.0f) ? 1.0f : -1.0f;
   // Arc parcouru par chaque roue : angle (rad) × demi-entraxe.
   targetMm = fabsf(angleDeg) * DEG_TO_RAD * WHEEL_BASE_MM / 2.0f;
+  // Le cap voulu après la rotation : là où l'on est, plus l'angle demandé (D025).
+  targetHeadingDeg = normalizeDeg(odometry.pose().headingDeg + angleDeg);
+}
+
+void turnToHeading(float headingDeg) {
+  // Toujours du côté le plus court : de 170° à -170°, on tourne de +20°, pas de -340°.
+  turnAngle(normalizeDeg(headingDeg - odometry.pose().headingDeg));
 }
 
 void stop() {
   finishMove();
+  // Mouvement interrompu (obstacle, fin du temps, touche du banc) : on garde le cap où l'on est.
+  // Sinon, la ligne suivante voudrait d'abord finir une rotation coupée en route.
+  targetHeadingDeg = odometry.pose().headingDeg;
 }
 
 bool isDone() {
@@ -258,10 +282,18 @@ void resetPose() {
   encoders::read(leftTicks, rightTicks);
   odometry = Odometry();
   odometry.update(leftTicks, rightTicks);
+  targetHeadingDeg = 0.0f;  // cap voulu = direction de départ
+}
+
+float targetHeading() {
+  return targetHeadingDeg;
 }
 
 WheelCommand command() {
   return requested;
 }
 
+HeadingDebug headingDebug() {
+  return lastHeading;
+}
 }  // namespace motion

@@ -59,6 +59,10 @@ public:
 
   void reset() { integralMmS_ = 0.0f; }
 
+  // Part « intégrale » de la correction, en mm/s. Lecture seule : sert au banc test_trajectoire.
+  // Si elle reste grande, toujours du même côté, une roue « tire » plus que l'autre (D023).
+  float integralMmS() const { return integralMmS_; }
+
 private:
   float integralMmS_ = 0.0f;
 };

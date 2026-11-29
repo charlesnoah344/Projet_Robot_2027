@@ -77,7 +77,7 @@ constexpr uint8_t PIN_SERVO = 13;
 // Moteurs (driver MDD3A)
 // ---------------------------------------------------------------------------
 // 20 kHz : au-dessus de ce que l'oreille entend (les moteurs ne sifflent pas),
-// et c'est le maximum accepté par le MDD3A.
+// et c'est le maximum   accepté par le MDD3A.
 constexpr uint32_t MOTOR_PWM_FREQ_HZ = 20000;
 // 10 bits = 1024 niveaux de vitesse. À 20 kHz, l'ESP32 permet au plus 11 bits.
 constexpr uint8_t MOTOR_PWM_RESOLUTION_BITS = 10;
@@ -505,3 +505,11 @@ constexpr float TEST_BENCH_TRAJ_SQUARE_CLOSURE_MAX_MM = 30.0f;
 // Au-delà, les essais répétés ne se ressemblent pas assez : patinage ou mécanique à régler
 // avant de toucher aux constantes.
 constexpr float TEST_BENCH_TRAJ_DISPERSION_MAX_PCT = 1.0f;
+// Bilan du régulateur d'angle à la fin de chaque ligne droite. PROVISOIRES, à confirmer aux premiers essais.
+// Repère : 1 tick d'écart entre les roues = 0,097 / 101,6 rad = 0,055°. 0,3° = environ 5 ticks.
+// 1° de cap tenu sur 1900 mm (ligne de la douve) = 33 mm sur le côté : on vise bien moins en moyenne.
+constexpr float TEST_BENCH_TRAJ_HEADING_MAX_DEG = 1.0f;         // cap maximal pendant la ligne
+constexpr float TEST_BENCH_TRAJ_HEADING_FINAL_MAX_DEG = 0.3f;   // cap à l'arrêt, après la glissade
+constexpr float TEST_BENCH_TRAJ_HEADING_SATURATION_MAX_PCT = 10.0f;  // part des cycles où u_θ est au maximum
+// Intégrale finale au-delà de laquelle le banc soupçonne une roue qui « tire » (étalonnage D023).
+constexpr float TEST_BENCH_TRAJ_HEADING_INTEGRAL_HINT_MM_S = 20.0f;
