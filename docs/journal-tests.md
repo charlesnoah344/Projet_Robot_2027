@@ -854,3 +854,30 @@
   - ce blocage arrive dès que le glissement dépasse environ 4 mm. À 150 mm/s (carrés T009 à T011), le
     glissement était plus petit : c'est pour ça que les rotations marchaient jusqu'ici.
 - **Suite** : attendre que le PAMI soit vraiment arrêté avant de lancer le mouvement suivant (D024).
+
+### T028 — Carré de 500 mm à gauche : erreur de cap qui s'additionne à chaque virage (banc test_trajectoire)
+- **Date** : 29/11/2026
+- **Testeurs** : l'équipe
+- **Programme** : `test_trajectoire`, commande `c 500`, ligne à 200 mm/s, rotation à 90 mm/s, entraxe
+  101,6 mm (T007), rapport droite / gauche 1,0000 (T025).
+- **Mesures** (cap calculé par l'odométrie, PAMI arrêté) :
+
+  | Virage | Cap avant | Cap après | Rotation faite (voulu 90°) |
+  |---|---|---|---|
+  | 1 | 0,4° | 94,1° | 93,7° |
+  | 2 | 94,8° | 188,4° (-171,6°) | 93,6° |
+  | 3 | 188,8° | 282,7° (-77,3°) | 93,9° |
+  | 4 | 282,8° | 375,7° (15,7°) | 92,9° |
+
+  - pendant les lignes, le régulateur d'angle tient son cap à 0,2° près (u_θ entre -2 et +2 mm/s,
+    intégrale nulle) ;
+  - la glissade à la fin de chaque ligne ajoute 0,3 à 0,5° ;
+  - fin : le PAMI croit être à 101 mm du départ (x = 79, y = -63 mm), cap 15,7°.
+- **Analyse** :
+  - l'odométrie **voit** l'erreur : ce n'est pas un glissement caché, c'est la fin des rotations ;
+  - chaque rotation dépasse de 3 à 4° (arrêt puis glissade au freinage, déjà vu en T007) ;
+  - chaque ligne gardait le cap de **son propre départ**, et chaque rotation partait du cap réel :
+    personne ne rattrapait l'erreur, qui s'additionnait (4 × 3,9° = 15,7°). Le régulateur d'angle
+    marchait bien : il tenait fidèlement un cap faux.
+- **Suite** : cap voulu absolu dans `motion` (D025), puis refaire le carré dans les deux sens.
+  Reste à réduire le dépassement de chaque rotation (anticiper la glissade).
