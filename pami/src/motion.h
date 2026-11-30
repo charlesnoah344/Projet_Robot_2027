@@ -25,12 +25,25 @@ void begin();
 // test_odometrie peut l'utiliser seul.
 void update(uint32_t nowMs, bool commandBlocked);
 
-// Avance tout droit de distanceMm (> 0). Remplace le mouvement en cours.
+// Cap voulu (D025) : motion retient le cap que le PAMI DEVRAIT avoir, dans le repère de l'odométrie.
+// - une rotation le fixe ;
+// - une ligne droite le tient : elle rattrape le dépassement de la rotation d'avant ;
+// - resetPose() le remet à 0, stop() le met au cap actuel.
+
+// Avance tout droit de distanceMm (> 0) en tenant le cap voulu. Remplace le mouvement en cours.
 // speedMmS : vitesse de croisière (DRIVE_SPEED_MM_S par défaut).
 void driveDistance(float distanceMm, float speedMmS = DRIVE_SPEED_MM_S);
 
-// Tourne sur place de angleDeg. Positif = vers la gauche (sens inverse des aiguilles d'une montre).
+// Tourne sur place de angleDeg, compté depuis le cap ACTUEL. Positif = vers la gauche (sens inverse
+// des aiguilles d'une montre). Cap voulu ensuite : cap actuel + angleDeg.
 void turnAngle(float angleDeg);
+
+// Tourne sur place jusqu'au cap headingDeg (repère de l'odométrie), du côté le plus court.
+// Pour enchaîner des virages sans que leurs erreurs s'additionnent (carré : 90, 180, -90, 0).
+void turnToHeading(float headingDeg);
+
+// Cap voulu actuel, en degrés (entre -180 et +180).
+float targetHeading();
 
 // Arrête tout mouvement (freinage).
 void stop();
@@ -56,5 +69,17 @@ void resetPose();
 
 // Commande demandée pour les roues. Elle passe ensuite par safety, qui a le dernier mot.
 WheelCommand command();
+
+// Ce que le régulateur d'angle (logic/heading_controller.h) a calculé au dernier cycle d'une ligne
+// droite. Lecture seule, pour le banc test_trajectoire : le match ne s'en sert pas.
+struct HeadingDebug {
+  uint32_t cycle = 0;          // augmente de 1 à chaque cycle de ligne droite : repère un nouveau calcul
+  float headingDeg = 0.0f;     // écart entre le cap mesuré et le cap voulu (+ = trop à gauche)
+  float correctionMmS = 0.0f;  // u_θ : ajouté à la roue droite, retiré à la gauche
+  float integralMmS = 0.0f;    // part intégrale de u_θ
+  float leftTargetMmS = 0.0f;  // consignes envoyées aux régulateurs de vitesse
+  float rightTargetMmS = 0.0f;
+};
+HeadingDebug headingDebug();
 
 }  // namespace motion

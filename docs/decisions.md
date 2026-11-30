@@ -752,3 +752,30 @@
   - environ 0,2 s de plus par mouvement, soit environ 0,6 s sur le trajet de la douve (fin estimée vers
     13 s au labo, avant l'arrêt à 14,5 s) ;
   - `safety` et l'évitement ne changent pas : pendant `SETTLE`, la commande est « frein ».
+
+### D025 — Cap voulu absolu dans motion : une ligne droite rattrape l'erreur de la rotation d'avant
+- **Date** : 29/11/2026
+- **Statut** : adoptée, à valider sur le vrai PAMI (carrés `c 500` et `c -500`, puis mission douve)
+- **Contexte** (T028) : sur un carré, chaque rotation de 90° en fait environ 93,7° (glissade au
+  freinage). Chaque ligne droite gardait le cap de son propre départ, et chaque rotation partait du cap
+  réel : les erreurs s'additionnaient (15,7° après 4 virages), sans que personne ne les corrige.
+- **Décision** :
+  - `motion` retient un **cap voulu** (`targetHeadingDeg`), dans le repère de l'odométrie ;
+  - `turnAngle(a)` : tourne de `a` depuis le cap actuel (inchangé), puis cap voulu = cap actuel + `a` ;
+  - nouvelle fonction `turnToHeading(cap)` : tourne jusqu'à un cap absolu, du côté le plus court ;
+  - `driveDistance()` : le régulateur d'angle compare le cap de l'odométrie au **cap voulu**, et non
+    plus au cap du début de la ligne. La ligne commence donc avec l'erreur de la rotation et la rattrape ;
+  - `resetPose()` met le cap voulu à 0, `stop()` le met au cap actuel (rotation coupée : on ne veut
+    pas que la ligne suivante la finisse) ;
+  - banc `test_trajectoire` : le carré vise 90, 180, -90 puis 0° avec `turnToHeading`, et affiche
+    l'écart à la fin de chaque rotation. `r 360` garde `turnAngle` (un vrai tour).
+- **Pourquoi** :
+  - l'odométrie connaît déjà le cap total (T028 : elle voyait les 15,7°) ; il suffisait de s'en servir ;
+  - la mission et le contournement calculent déjà leurs angles depuis la position mesurée
+    (`decideNextMove`) : avec `turnAngle` inchangé, ils ne corrigent pas deux fois la même erreur ;
+  - après un virage de contournement, la ligne garde la direction voulue au lieu de la direction ratée.
+- **Conséquences** :
+  - le début de chaque ligne fait une petite courbe pour rattraper 3 à 4° : quelques mm sur le côté ;
+  - le dépassement des rotations n'est pas supprimé, seulement rattrapé. La dernière rotation du carré
+    n'a pas de ligne après elle : il reste son erreur (environ 4°) à l'arrivée ;
+  - limite : le régulateur ne corrige que ce que voient les encodeurs. Un glissement caché reste invisible.

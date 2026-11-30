@@ -15,7 +15,9 @@ mission                « avance de 500 mm », « tourne de 90° »
 profil en trapèze      vitesse voulue à chaque instant : accélère, roule, freine
    │                   (MOTION_ACCEL_MM_S2, DRIVE_SPEED_MM_S, TURN_SPEED_MM_S)
    ▼
-correction de cap      la roue en avance ralentit, l'autre accélère (HEADING_KP_MM_S_PER_MM)
+correction de cap      ligne droite : régulateur d'angle PI, garde le cap à 0°
+   │                   (HEADING_KP_MM_S_PER_DEG, HEADING_KI_MM_S_PER_DEG_S, logic/heading_controller.h)
+   │                   rotation sur place : garde le PAMI sur place (HEADING_KP_MM_S_PER_MM)
    │
    ▼
 consigne de chaque roue, en mm/s
@@ -136,6 +138,7 @@ On tape une commande, puis Entrée (chiffres : pavé numérique, ou Maj sur un c
 | `m 1003` | **mesure réelle** du dernier essai : mm, ou degrés pour une rotation |
 | `e 25`, `e -8` | **écart réel sur le côté** à la fin d'une ligne, avec signe (+ à gauche, − à droite) : donne `WHEEL_DIAMETER_RIGHT_TO_LEFT_RATIO` (D023) |
 | Entrée seule | refaire le même essai |
+| `k` | courbes CSV du régulateur d'angle, oui / non (une ligne par cycle de 20 ms en ligne droite) |
 | `n`, `z`, `i`, `h` | nouvelle série de mesures, position à zéro, réglages, aide |
 
 À la fin de chaque essai, le banc affiche ce que le PAMI **croit** avoir fait, et la PWM la plus forte
@@ -150,6 +153,11 @@ compare :
 
 Les mesures s'accumulent en **série** : moyenne, dispersion, et la valeur conseillée de
 `WHEEL_DIAMETER_MM` (lignes) ou de `WHEEL_BASE_MM` (rotations).
+
+Après chaque ligne droite, le banc ajoute un **bilan `[CAP]`** du régulateur d'angle : cap maximal
+pendant la ligne, cap à l'arrêt, correction maximale, part du temps où la correction est au maximum,
+intégrale finale, et un verdict. Pendant la ligne, la ligne `[ODO]` montre aussi `u` (la correction) et
+`I` (sa part intégrale). Méthode de réglage : § 7 bis.
 
 Sécurité : ce banc n'utilise pas les ultrasons (21/11/2026), comme `test_odometrie` et `test_pid`.
 Rien n'arrête le PAMI devant un obstacle : place dégagée, n'importe quelle touche = STOP, et gardez la
@@ -167,6 +175,7 @@ On ne règle pas un étage tant que celui du dessous n'est pas bon. Après chaqu
 | 2. Régulateur | `test_pid`, au sol : `a` puis `e` ; sur cales : `c` | montée ≤ 300 ms, dépassement ≤ 15 %, erreur ≤ 5 mm/s, correction P+I < 5 % | KP, KI (§ 7), seulement si besoin |
 | 3. Diamètre | `test_trajectoire` : `l 1000`, mesurer, `m …`, 3 à 5 fois | distance à 1 % près | `WHEEL_DIAMETER_MM` |
 | 3 bis. Écart entre les roues | mêmes lignes : écart sur le côté, `e …`, 3 à 5 fois, à la vitesse du match | écart entre les roues < 0,2 % (environ 9 mm sur 950 mm) | `WHEEL_DIAMETER_RIGHT_TO_LEFT_RATIO` |
+| 3 ter. Régulateur d'angle | mêmes lignes : bilan `[CAP]` ; puis `l 1500` en freinant une roue au doigt | cap max ≤ 1°, cap à l'arrêt ≤ 0,3°, saturation ≤ 10 % (PROVISOIRES) | `HEADING_KP_MM_S_PER_DEG`, `HEADING_KI_MM_S_PER_DEG_S` (§ 7 bis), seulement si besoin |
 | 4. Entraxe (après le diamètre : l'angle en dépend) | `r 360`, puis `r -360`, 3 à 5 fois chacun | 5° près par tour | `WHEEL_BASE_MM` |
 | 5. Carrés | `c 300` et `c -300`, 5 fois chacun | retour à moins de 30 mm, dans les deux sens | § 8 |
 | 6. Marges | lire « PWM max » à la fin des essais ; refaire 2 et 3 batterie presque vide | PWM max ≤ 70 % en croisière | vitesse, batterie |
@@ -195,8 +204,10 @@ On ne règle pas un étage tant que celui du dessous n'est pas bon. Après chaqu
 | Distance réelle ≠ distance crue | Diamètre de roue faux | `WHEEL_DIAMETER_MM` : valeur donnée par `test_trajectoire` (= actuel × réel / cru) |
 | Angle réel ≠ angle cru | Entraxe faux | `WHEEL_BASE_MM` : valeur donnée par `test_trajectoire` (= actuel × cru / réel) |
 | Ligne qui courbe alors que le cap cru reste à 0 | Roues de diamètres différents : l'odométrie ne le voit pas | Mécanique d'abord (pneus, fixation, poids), puis § 8 |
-| Zigzag en ligne droite | Correction de cap trop forte, ou roues qui suivent mal leur vitesse | Baisser `HEADING_KP_MM_S_PER_MM` ; sinon `test_pid` |
-| Le cap dérive lentement pendant la ligne | Correction de cap trop faible | Monter `HEADING_KP_MM_S_PER_MM` |
+| Zigzag en ligne droite | Régulateur d'angle trop fort, ou roues qui suivent mal leur vitesse | Baisser `HEADING_KP_MM_S_PER_DEG` ; sinon `test_pid` (§ 7 bis) |
+| Le cap dérive lentement pendant la ligne | Régulateur d'angle trop faible | Monter `HEADING_KP_MM_S_PER_DEG` (§ 7 bis) |
+| Le cap reste d'un côté pendant toute la ligne | Intégrale trop faible | Monter `HEADING_KI_MM_S_PER_DEG_S` (§ 7 bis) |
+| Intégrale `[CAP]` grande, toujours du même côté | Une roue suit moins bien sa vitesse que l'autre | `test_pid`, escalier de cette roue ; frottement |
 | Résultats dispersés, roue qui patine au démarrage | Accélération trop forte | Baisser `MOTION_ACCEL_MM_S2` ou la vitesse ; vérifier l'adhérence |
 | PWM max proche de 100 % | Plus de réserve pour corriger | Baisser la vitesse, recharger la batterie, chercher un frottement |
 | Une roue n'atteint pas sa vitesse, ou oscille (`test_pid`) | Anticipation mal mesurée, puis gains | Escalier d'abord, puis § 7 |
@@ -221,6 +232,43 @@ Ce que veulent dire les valeurs actuelles :
 **Trouver la marge** : augmenter KP par paliers (× 1,5) jusqu'à ce que l'ondulation du bilan grandisse
 nettement, puis retenir environ la moitié de cette valeur. Même idée pour KI, avec le dépassement.
 Un seul gain à la fois ; comparer les bilans, et si possible les courbes (`v`).
+
+## 7 bis. Régler le régulateur d'angle (ligne droite)
+
+En ligne droite, `motion` garde le cap à 0° avec un PI (`logic/heading_controller.h`) :
+u_θ = KP × erreur de cap + intégrale. u_θ est ajouté à la consigne de la roue droite et retiré à la
+gauche. Le cap vient des encodeurs : (distance droite − distance gauche) / entraxe.
+
+Ce que veulent dire les valeurs actuelles :
+- `HEADING_KP_MM_S_PER_DEG = 8.9` : 1° d'erreur → 8,9 mm/s d'écart de chaque côté. C'est la même force
+  que l'ancienne correction (5 mm/s par mm d'écart entre les roues).
+- `HEADING_KI_MM_S_PER_DEG_S = 4` (PROVISOIRE) : 1° d'erreur qui dure 1 s → 4 mm/s en plus.
+- `HEADING_INTEGRAL_MAX_MM_S = 40` et `HEADING_CORRECTION_MAX_MM_S = 100` : les deux limites
+  anti-emballement.
+
+**À savoir avant de régler** : le régulateur ne voit que ce que voient les encodeurs. Si les deux roues
+n'ont pas le même diamètre, le cap cru reste à 0° alors que le PAMI courbe : ça se corrige avec `e`
+(§ 8), pas avec les gains. Faire donc d'abord `test_pid`, puis les étapes 3 et 3 bis.
+
+Méthode (`test_trajectoire`, au sol, vitesse du match) :
+1. `l 1000`, 3 fois : lire le bilan `[CAP]`.
+2. **Perturbation** : `l 1500`, et pendant la ligne, freiner légèrement une roue au doigt (ou poser un
+   bout de scotch épais sous une roue). Le cap doit revenir vers 0° sans zigzaguer ; l'intégrale `I`
+   monte pendant la gêne, puis redescend.
+3. Pour voir les courbes : `k` avant l'essai, puis coller les lignes `CSV;...` dans un tableur
+   (séparateur `;`). Colonnes : temps, cap en **centièmes** de degré, u_θ, intégrale, consignes et PWM
+   des deux roues.
+
+| Ce que montre l'essai | Réglage |
+|---|---|
+| Le cap dérive lentement, ou revient lentement après la gêne | Monter `HEADING_KP_MM_S_PER_DEG` |
+| Zigzag : le cap change de signe plusieurs fois (courbes `k`) | Baisser `HEADING_KP_MM_S_PER_DEG` |
+| Le cap reste d'un côté pendant toute la ligne | Monter `HEADING_KI_MM_S_PER_DEG_S` |
+| Après la gêne, le cap part de l'autre côté (dépassement) | Baisser `HEADING_KI_MM_S_PER_DEG_S` |
+| Correction souvent au maximum (saturation) | Pas un problème de gains : frottement, vitesse trop haute, PWM proche de 100 % |
+
+Comme au § 7 : un seul gain à la fois, par paliers de × 1,5. On garde environ la moitié de la valeur
+où le zigzag apparaît.
 
 ## 8. Carrés dans les deux sens (méthode UMBmark)
 

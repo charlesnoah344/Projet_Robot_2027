@@ -47,7 +47,19 @@
 //            finit à gauche de la ligne visée, - à droite. Calcule le rapport des diamètres
 //            droite / gauche (WHEEL_DIAMETER_RIGHT_TO_LEFT_RATIO, D023).
 //   Entrée seule : refaire le même essai (pratique pour répéter 3 à 5 fois)
+//   k : courbes CSV du régulateur d'angle, oui / non (une ligne par cycle de 20 ms en ligne droite)
 //   n : nouvelle série de mesures   z : position à zéro   i : réglages   h : aide
+//
+// RÉGULATEUR D'ANGLE (logic/heading_controller.h)
+// En ligne droite, motion garde le cap à 0° avec un PI : u_θ = KP × erreur + intégrale, ajouté à la
+// roue droite et retiré à la gauche. Le banc l'affiche :
+// - pendant la ligne, sur la ligne [ODO] : cap, u_θ (« u ») et intégrale (« I ») ;
+// - à la fin de chaque ligne, un BILAN [CAP] : cap maximal, cap à l'arrêt, correction maximale,
+//   part du temps où la correction est au maximum (saturation), intégrale finale, et un verdict ;
+// - avec k, les courbes : CSV;t_ms;cap_cdeg;u_mm_s;integrale_mm_s;cibleG;cibleD;pwmG;pwmD
+//   (cap en CENTIÈMES de degré : que des entiers, un tableur français les lit sans souci de virgule).
+// Attention : le cap est calculé avec les encodeurs. Un écart de diamètre entre les roues, le
+// régulateur ne le voit pas (le PAMI courbe avec un cap cru de 0°) : ça se règle avec « e », pas ici.
 //
 // PROTOCOLE (détails dans docs/reglage-regulation.md)
 //  1. Diamètre des roues : « l 1000 », mesurer la distance réelle, « m ... ». 3 à 5 fois.
@@ -58,9 +70,23 @@
 //     l'angle réel, « m ... ». 3 à 5 fois, puis « r -360 ». WHEEL_BASE_MM conseillé : config.h.
 //  3. Carrés dans les deux sens : « c 300 » puis « c -300 », 5 fois chacun, en mesurant l'écart
 //     entre le repère de départ et le PAMI à l'arrivée (« m ... »).
+//  4. Régulateur d'angle, APRÈS test_pid (chaque roue suit sa vitesse) et l'étape 1 :
+//     a. « l 1000 » au sol, 3 fois, à la vitesse du match : lire le bilan [CAP].
+//     b. Perturbation : « l 1500 », et pendant la ligne, freiner LÉGÈREMENT une roue au doigt
+//        (ou poser un bout de scotch épais sous une roue). Le cap doit revenir vers 0 sans
+//        zigzaguer, et l'intégrale doit monter pendant la gêne puis redescendre.
+//     c. Seulement si un critère échoue : changer UN seul gain dans config.h, téléverser, refaire a.
+//        - cap qui dérive lentement, ou revient lentement après la gêne : monter HEADING_KP_MM_S_PER_DEG ;
+//        - zigzag (le cap change de signe plusieurs fois, courbes k) : baisser HEADING_KP_MM_S_PER_DEG ;
+//        - le cap reste d'un côté pendant toute la ligne : monter HEADING_KI_MM_S_PER_DEG_S ;
+//        - dépassement après la gêne (le cap part de l'autre côté) : baisser HEADING_KI_MM_S_PER_DEG_S.
+//     Changer les gains par paliers de × 1,5, comparer les bilans, garder environ la moitié de la
+//     valeur où le zigzag apparaît.
 //
 // CRITÈRES DE RÉUSSITE
 // - Ligne droite : distance réelle à 1 % près ; écart latéral réel < 10 mm sur 500 mm.
+// - Cap (bilan [CAP], PROVISOIRES) : cap maximal <= 1°, cap à l'arrêt <= 0,3°, correction au maximum
+//   moins de 10 % du temps.
 // - Rotation : angle réel à 5° près par tour.
 // - Carré : retour à moins de 30 mm du départ, dans les deux sens.
 // - Essais répétés : dispersion < 1 % (sinon : patinage ou mécanique, à régler d'abord).
@@ -83,7 +109,9 @@ enum class RunKind { NONE, LINE, TURN, SQUARE };
 // Une étape d'un essai : avancer de value mm, ou tourner de value degrés.
 struct Step {
   bool drive;
-  float value;
+  float value;       // mm (ligne) ou degrés à tourner (rotation)
+  bool toHeading;    // rotation : vrai = aller jusqu'au cap headingDeg (carré, D025)
+  float headingDeg;  // cap visé, repère de l'odométrie
 };
 
 // Mesures répétées : on garde de quoi calculer la moyenne et la dispersion.
@@ -127,6 +155,18 @@ int32_t startRightTicks = 0;
 float maxLeftPct = 0.0f;  // PWM la plus forte demandée pendant l'essai : la marge avant 100 %
 float maxRightPct = 0.0f;
 bool faultReported = false;
+
+// --- Régulateur d'angle pendant l'essai (lignes droites seulement) ---
+struct HeadingStats {
+  uint32_t count = 0;           // nombre de cycles de ligne droite vus
+  uint32_t saturatedCount = 0;  // cycles où la correction u_θ était à son maximum
+  float maxAbsDeg = 0.0f;
+  float maxAbsCorrectionMmS = 0.0f;
+  float lastIntegralMmS = 0.0f;
+};
+HeadingStats headingStats;
+uint32_t lastHeadingCycle = 0;  // dernier calcul de motion déjà compté
+bool headingCsv = false;        // touche k
 
 // --- Dernier essai terminé : ce que le PAMI croit avoir fait, pour la commande « m » ---
 RunKind lastRun = RunKind::NONE;     // pour « Entrée seule = refaire »
@@ -176,6 +216,7 @@ void printHelp() {
   Console.println("[TRAJ]            mm avec signe pour un carre (+ arrete a gauche du depart, - a droite)");
   Console.println("[TRAJ]   e 25     ECART REEL SUR LE COTE apres une ligne, mm avec signe (+ a gauche, - a droite)");
   Console.println("[TRAJ]   Entree seule : refaire le meme essai    n : nouvelle serie de mesures");
+  Console.println("[TRAJ]   k : courbes CSV du regulateur d'angle (lignes droites), oui / non");
   Console.println("[TRAJ]   z : position a zero    i : reglages    h : aide");
   Console.println("[TRAJ] Chiffres : pave numerique, ou Maj + touche sur un clavier AZERTY.");
   Console.println("[TRAJ] Pendant un essai : N'IMPORTE QUELLE touche = STOP.");
@@ -191,6 +232,10 @@ void printSettings() {
   Console.printf("[TRAJ] Regulateur : KP %.3f, KI %.3f | anticipation G %.1f %% + %.3f, D %.1f %% + %.3f\n",
                  SPEED_KP_PCT_PER_MM_S, SPEED_KI_PCT_PER_MM, LEFT_MOTOR_DEADBAND_PCT, LEFT_MOTOR_PCT_PER_MM_S,
                  RIGHT_MOTOR_DEADBAND_PCT, RIGHT_MOTOR_PCT_PER_MM_S);
+  Console.printf("[TRAJ] Regulateur d'angle : KP %.2f mm/s par deg, KI %.2f mm/s par deg.s, integrale max %.0f mm/s,"
+                 " correction max %.0f mm/s\n",
+                 HEADING_KP_MM_S_PER_DEG, HEADING_KI_MM_S_PER_DEG_S, HEADING_INTEGRAL_MAX_MM_S,
+                 HEADING_CORRECTION_MAX_MM_S);
   Console.printf("[TRAJ] Derniers choix : ligne %.0f mm, rotation %.0f deg, carre %.0f mm\n", lineDistanceMm,
                  turnAngleDeg, squareSideMm);
 }
@@ -239,6 +284,8 @@ uint32_t expectedDurationMs() {
 void startStep(int index) {
   if (steps[index].drive) {
     motion::driveDistance(steps[index].value, lineSpeedMmS);
+  } else if (steps[index].toHeading) {
+    motion::turnToHeading(steps[index].headingDeg);
   } else {
     motion::turnAngle(steps[index].value);
   }
@@ -251,18 +298,20 @@ void startRun(RunKind kind, uint32_t nowMs) {
   }
   stepCount = 0;
   if (kind == RunKind::LINE) {
-    steps[stepCount++] = {true, lineDistanceMm};
+    steps[stepCount++] = {true, lineDistanceMm, false, 0.0f};
     Console.printf("[TRAJ] Essai : ligne droite de %.0f mm a %.0f mm/s. Une touche = STOP.\n", lineDistanceMm,
                    lineSpeedMmS);
   } else if (kind == RunKind::TURN) {
-    steps[stepCount++] = {false, turnAngleDeg};
+    steps[stepCount++] = {false, turnAngleDeg, false, 0.0f};  // r 360 : un vrai tour, pas « aller à 0° »
     Console.printf("[TRAJ] Essai : rotation de %.0f deg vers la %s. Une touche = STOP.\n", fabsf(turnAngleDeg),
                    turnAngleDeg > 0.0f ? "gauche" : "droite");
   } else {
     const float turnDeg = (squareSideMm > 0.0f) ? 90.0f : -90.0f;
+    // Chaque coin vise un cap ABSOLU (90, 180, -90, 0 à gauche) : l'erreur d'un virage n'est pas
+    // reportée sur les suivants (D025, T028).
     for (int side = 0; side < 4; side++) {
-      steps[stepCount++] = {true, fabsf(squareSideMm)};
-      steps[stepCount++] = {false, turnDeg};
+      steps[stepCount++] = {true, fabsf(squareSideMm), false, 0.0f};
+      steps[stepCount++] = {false, turnDeg, true, normalizeDeg((side + 1) * turnDeg)};
     }
     Console.printf("[TRAJ] Essai : carre de %.0f mm en tournant a %s. Une touche = STOP.\n", fabsf(squareSideMm),
                    squareSideMm > 0.0f ? "gauche" : "droite");
@@ -272,6 +321,11 @@ void startRun(RunKind kind, uint32_t nowMs) {
   encoders::read(startLeftTicks, startRightTicks);
   maxLeftPct = 0.0f;
   maxRightPct = 0.0f;
+  headingStats = HeadingStats();
+  lastHeadingCycle = motion::headingDebug().cycle;  // les calculs d'avant cet essai ne comptent pas
+  if (headingCsv) {
+    Console.println("CSV;t_ms;cap_cdeg;u_mm_s;integrale_mm_s;cibleG;cibleD;pwmG;pwmD");
+  }
   running = kind;
   lastRun = kind;
   measurableRun = RunKind::NONE;
@@ -292,6 +346,70 @@ void printWheelMargin() {
   }
 }
 
+// À chaque nouveau calcul du régulateur d'angle (un par cycle de 20 ms en ligne droite) : on le
+// compte dans le bilan, et on l'écrit en CSV si k est actif.
+void sampleHeading(uint32_t nowMs) {
+  const motion::HeadingDebug heading = motion::headingDebug();
+  if (heading.cycle == lastHeadingCycle) {
+    return;  // pas de nouveau calcul (rotation, freinage, ou cycle pas encore passé)
+  }
+  lastHeadingCycle = heading.cycle;
+
+  HeadingStats& s = headingStats;
+  s.count++;
+  s.maxAbsDeg = fmaxf(s.maxAbsDeg, fabsf(heading.headingDeg));
+  s.maxAbsCorrectionMmS = fmaxf(s.maxAbsCorrectionMmS, fabsf(heading.correctionMmS));
+  if (fabsf(heading.correctionMmS) >= HEADING_CORRECTION_MAX_MM_S - 0.01f) {
+    s.saturatedCount++;
+  }
+  s.lastIntegralMmS = heading.integralMmS;
+
+  if (headingCsv) {
+    const WheelCommand command = motion::command();
+    Console.printf("CSV;%lu;%ld;%ld;%ld;%ld;%ld;%ld;%ld\n", (unsigned long)(nowMs - runStartMs),
+                   lroundf(heading.headingDeg * 100.0f), lroundf(heading.correctionMmS),
+                   lroundf(heading.integralMmS), lroundf(heading.leftTargetMmS),
+                   lroundf(heading.rightTargetMmS), lroundf(command.leftPct), lroundf(command.rightPct));
+  }
+}
+
+// Bilan du régulateur d'angle après une ligne droite. finalDeg : cap relu PAMI arrêté.
+void printHeadingReport(float finalDeg) {
+  const HeadingStats& s = headingStats;
+  if (s.count == 0) {
+    return;
+  }
+  const float saturatedPct = 100.0f * s.saturatedCount / s.count;
+  Console.println("[CAP] ===== Regulateur d'angle (ligne droite) =====");
+  Console.printf("[CAP] Cap max pendant la ligne : %.2f deg | cap a l'arret : %+.2f deg\n", s.maxAbsDeg,
+                 finalDeg);
+  Console.printf("[CAP] Correction u_theta max : %.0f mm/s (limite %.0f), au maximum %.0f %% du temps\n",
+                 s.maxAbsCorrectionMmS, HEADING_CORRECTION_MAX_MM_S, saturatedPct);
+  Console.printf("[CAP] Integrale a la fin : %+.1f mm/s (limite %.0f)\n", s.lastIntegralMmS,
+                 HEADING_INTEGRAL_MAX_MM_S);
+
+  const bool maxOk = s.maxAbsDeg <= TEST_BENCH_TRAJ_HEADING_MAX_DEG;
+  const bool finalOk = fabsf(finalDeg) <= TEST_BENCH_TRAJ_HEADING_FINAL_MAX_DEG;
+  const bool saturationOk = saturatedPct <= TEST_BENCH_TRAJ_HEADING_SATURATION_MAX_PCT;
+  Console.printf("[CAP] -> cap max %s (<= %.1f deg) | cap a l'arret %s (<= %.1f deg) | saturation %s (<= %.0f %%)\n",
+                 maxOk ? "OK" : "ECHEC", TEST_BENCH_TRAJ_HEADING_MAX_DEG, finalOk ? "OK" : "ECHEC",
+                 TEST_BENCH_TRAJ_HEADING_FINAL_MAX_DEG, saturationOk ? "OK" : "ECHEC",
+                 TEST_BENCH_TRAJ_HEADING_SATURATION_MAX_PCT);
+
+  // Intégrale positive = elle pousse la roue droite en permanence : sans elle, le PAMI tournerait à droite.
+  if (fabsf(s.lastIntegralMmS) > TEST_BENCH_TRAJ_HEADING_INTEGRAL_HINT_MM_S) {
+    Console.printf("[CAP] Integrale grande : sans elle, le PAMI tournerait a %s. Une roue suit moins bien sa"
+                   " vitesse que l'autre\n",
+                   s.lastIntegralMmS > 0.0f ? "DROITE" : "GAUCHE");
+    Console.println("[CAP]   (anticipation de cette roue, frottement) : verifier avec test_pid (escalier) avant"
+                    " de toucher aux gains.");
+  }
+  if (!saturationOk) {
+    Console.println("[CAP] Correction souvent au maximum : les roues n'arrivent pas a corriger (roue qui"
+                    " frotte, vitesse trop haute, PWM proche de 100 %).");
+  }
+}
+
 // Essai fini normalement : on affiche ce que le PAMI croit avoir fait, et ce qu'il faut mesurer.
 void finishRun(uint32_t nowMs) {
   const RunKind finished = running;
@@ -305,6 +423,7 @@ void finishRun(uint32_t nowMs) {
     Console.printf("[TRAJ] Fin du mouvement : le PAMI croit avoir parcouru %.1f mm (ecart lateral y = %.0f mm, cap %.1f deg).\n",
                    believedValue, pose.yMm, pose.headingDeg);
     printWheelMargin();
+    printHeadingReport(believedAngleDeg());
     Console.println("[TRAJ] -> Mesurez la distance REELLE (meme repere sur le PAMI au depart et a l'arrivee),");
     Console.println("[TRAJ]    puis tapez m et la distance en mm, par exemple : m 947");
     Console.println("[TRAJ] -> Mesurez aussi l'ecart REEL SUR LE COTE par rapport a la ligne visee, puis tapez e");
@@ -359,6 +478,12 @@ void advanceRun(uint32_t nowMs) {
   }
   if (!motion::isDone()) {
     return;
+  }
+  // Fin d'une rotation : écart entre le cap atteint (PAMI arrêté, glissade comprise) et le cap voulu.
+  if (!steps[stepIndex].drive) {
+    const float headingDeg = motion::pose().headingDeg;
+    Console.printf("[TRAJ] Fin de rotation : cap %.1f deg, voulu %.1f deg, ecart %+.1f deg\n", headingDeg,
+                   motion::targetHeading(), normalizeDeg(headingDeg - motion::targetHeading()));
   }
   stepIndex++;
   if (stepIndex < stepCount) {
@@ -683,6 +808,11 @@ void executeLine(uint32_t nowMs) {
       wheelRatioErrors = Series();
       Console.println("[TRAJ] Nouvelle serie : mesures precedentes oubliees.");
       break;
+    case 'k':
+      headingCsv = !headingCsv;
+      Console.printf("[TRAJ] Courbes CSV du regulateur d'angle (une ligne toutes les %lu ms en ligne droite) : %s\n",
+                     (unsigned long)MOTION_PERIOD_MS, headingCsv ? "oui" : "non");
+      break;
     case 'z':
       motion::resetPose();
       Console.println("[TRAJ] Position remise a zero.");
@@ -744,9 +874,15 @@ void logMeasures(uint32_t nowMs) {
   float rightMm = 0.0f;
   wheelDistancesMm(leftMm, rightMm);
   Console.printf("[ODO] t = %4.1f s | roue G %6.0f mm D %6.0f mm | PWM G %4.0f D %4.0f %% | x %5.0f y %5.0f mm"
-                 " cap %6.1f deg\n",
+                 " cap %6.1f deg",
                  (nowMs - runStartMs) / 1000.0f, leftMm, rightMm, command.leftPct, command.rightPct, pose.xMm,
                  pose.yMm, pose.headingDeg);
+  if (motion::isDriving()) {
+    // Régulateur d'angle : u = correction totale, I = sa part intégrale (mm/s de roue).
+    const motion::HeadingDebug heading = motion::headingDebug();
+    Console.printf(" | u %+4.0f I %+4.0f mm/s", heading.correctionMmS, heading.integralMmS);
+  }
+  Console.println();
 }
 
 }  // namespace
@@ -798,7 +934,9 @@ void loop() {
   if (running != RunKind::NONE) {
     maxLeftPct = fmaxf(maxLeftPct, fabsf(command.leftPct));
     maxRightPct = fmaxf(maxRightPct, fabsf(command.rightPct));
-    if (nowMs - lastLogMs >= TEST_BENCH_ODOMETRY_LOG_PERIOD_MS) {
+    sampleHeading(nowMs);
+    // Avec les courbes CSV, pas de ligne [ODO] : elle se glisserait entre les lignes du tableur.
+    if (!headingCsv && nowMs - lastLogMs >= TEST_BENCH_ODOMETRY_LOG_PERIOD_MS) {
       lastLogMs = nowMs;
       logMeasures(nowMs);
     }

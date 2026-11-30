@@ -77,7 +77,7 @@ constexpr uint8_t PIN_SERVO = 13;
 // Moteurs (driver MDD3A)
 // ---------------------------------------------------------------------------
 // 20 kHz : au-dessus de ce que l'oreille entend (les moteurs ne sifflent pas),
-// et c'est le maximum accepté par le MDD3A.
+// et c'est le maximum   accepté par le MDD3A.
 constexpr uint32_t MOTOR_PWM_FREQ_HZ = 20000;
 // 10 bits = 1024 niveaux de vitesse. À 20 kHz, l'ESP32 permet au plus 11 bits.
 constexpr uint8_t MOTOR_PWM_RESOLUTION_BITS = 10;
@@ -182,7 +182,7 @@ constexpr uint32_t MOTION_PERIOD_MS = 20;
 // puis l'étalonnage avec test_trajectoire (le glissement à l'arrêt grandit avec la vitesse).
 // Essai T015 fait (à 150 mm/s, la déviation reste, plus faible) : retour à 350 (D019). C'est aussi la
 // vitesse maximale du banc test_trajectoire (« v 150 » ou « v 350 » sans re-téléverser).
-constexpr float DRIVE_SPEED_MM_S = 350.0f;
+constexpr float DRIVE_SPEED_MM_S = 200.0f;
 // Vitesse de chaque roue pendant une rotation sur place (baissée de 120 à 90 mm/s).
 // Inchangée : un virage de 51° ne dure que 0,7 s, aller plus vite ferait surtout glisser le cap.
 constexpr float TURN_SPEED_MM_S = 90.0f;
@@ -191,7 +191,7 @@ constexpr float TURN_SPEED_MM_S = 90.0f;
 // Passée à 200 par l'équipe pendant les essais du 25/11, remise à 500 le 26/11 pour la mission douve :
 // à 200, le trajet dure environ 10,4 s, plus que les 9,5 s de mouvement du labo (arrêt avant la douve).
 // Si les roues patinent au démarrage, essayer 400.
-constexpr float MOTION_ACCEL_MM_S2 = 500.0f;
+constexpr float MOTION_ACCEL_MM_S2 = 400.0f;
 // En dessous de cette vitesse, les moteurs risquent de caler (zone morte) : on ne descend pas plus bas.
 constexpr float MOTION_MIN_SPEED_MM_S = 40.0f;
 // On considère la cible atteinte à moins de 3 mm (ligne droite) ou 2 mm d'arc de roue (rotation).
@@ -224,9 +224,27 @@ constexpr float RIGHT_MOTOR_PCT_PER_MM_S = 0.198f; // T004 (essais : 0,197 / 0,1
 constexpr float SPEED_KP_PCT_PER_MM_S = 0.05f;  // 100 mm/s d'écart -> 5 % de PWM en plus
 constexpr float SPEED_KI_PCT_PER_MM = 0.3f;     // corrige l'écart qui dure (pente, frottements)
 constexpr float SPEED_INTEGRAL_MAX_PCT = 30.0f;  // l'intégrale ne peut pas « s'emballer »
+// Filtre de la vitesse mesurée (logic/speed_filter.h) : médiane de 3, puis lissage.
+// 1 = pas de lissage (médiane seule), 0,6 = environ 13 ms de retard en plus. 
+// avec test_pid (la PWM doit trembler moins, sans dépassement de consigne en plus).
+constexpr float SPEED_FILTER_ALPHA = 0.6f;
 // Ligne droite : si la roue gauche a parcouru 1 mm de plus que la droite, on la ralentit de
 // 5 mm/s et on accélère la droite d'autant. Même gain pour garder la rotation bien sur place.
+// Ne sert plus qu'à la rotation sur place (garder la somme des deux distances nulle) : en ligne
+// droite, c'est le régulateur d'angle ci-dessous qui corrige le cap.
 constexpr float HEADING_KP_MM_S_PER_MM = 5.0f;
+
+// Régulateur d'angle en ligne droite (logic/heading_controller.h) : un PI, sans dérivée.
+// u_θ = Kp × erreur d'angle + intégrale ; roue droite = u_d + u_θ, roue gauche = u_d - u_θ.
+// Kp choisi pour faire exactement comme l'ancienne correction (5 mm/s par mm d'écart entre les roues) :
+// 1 mm d'écart = 1 / 101,6 rad = 0,564°, donc 5 / 0,564 = 8,9 mm/s par degré.
+constexpr float HEADING_KP_MM_S_PER_DEG = 8.9f;
+// 1° d'erreur qui dure 1 s -> 4 mm/s de correction en plus. PROVISOIRE, à régler au banc test_trajectoire.
+constexpr float HEADING_KI_MM_S_PER_DEG_S = 4.0f;
+// Anti-emballement : l'intégrale seule ne peut pas dépasser 40 mm/s de correction.
+constexpr float HEADING_INTEGRAL_MAX_MM_S = 40.0f;
+// Correction totale bornée : à 350 mm/s, une roue ne descend pas sous 250 mm/s pour corriger le cap.
+constexpr float HEADING_CORRECTION_MAX_MM_S = 100.0f;
 
 // Roue bloquée ou encodeur inversé : une roue qui reçoit au moins 35 % de PWM mais qui ne tourne pas
 // (ou tourne à l'envers) pendant 0,6 s. Le PAMI passe en FAULT et s'arrête.
@@ -491,3 +509,11 @@ constexpr float TEST_BENCH_TRAJ_SQUARE_CLOSURE_MAX_MM = 30.0f;
 // Au-delà, les essais répétés ne se ressemblent pas assez : patinage ou mécanique à régler
 // avant de toucher aux constantes.
 constexpr float TEST_BENCH_TRAJ_DISPERSION_MAX_PCT = 1.0f;
+// Bilan du régulateur d'angle à la fin de chaque ligne droite. PROVISOIRES, à confirmer aux premiers essais.
+// Repère : 1 tick d'écart entre les roues = 0,097 / 101,6 rad = 0,055°. 0,3° = environ 5 ticks.
+// 1° de cap tenu sur 1900 mm (ligne de la douve) = 33 mm sur le côté : on vise bien moins en moyenne.
+constexpr float TEST_BENCH_TRAJ_HEADING_MAX_DEG = 1.0f;         // cap maximal pendant la ligne
+constexpr float TEST_BENCH_TRAJ_HEADING_FINAL_MAX_DEG = 0.3f;   // cap à l'arrêt, après la glissade
+constexpr float TEST_BENCH_TRAJ_HEADING_SATURATION_MAX_PCT = 10.0f;  // part des cycles où u_θ est au maximum
+// Intégrale finale au-delà de laquelle le banc soupçonne une roue qui « tire » (étalonnage D023).
+constexpr float TEST_BENCH_TRAJ_HEADING_INTEGRAL_HINT_MM_S = 20.0f;
