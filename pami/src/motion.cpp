@@ -41,6 +41,11 @@ uint32_t lastUpdateMs = 0;
 float profileSpeedMmS = 0.0f;  // vitesse voulue par le profil en trapèze
 SpeedController leftController(LEFT_MOTOR_DEADBAND_PCT, LEFT_MOTOR_PCT_PER_MM_S);
 SpeedController rightController(RIGHT_MOTOR_DEADBAND_PCT, RIGHT_MOTOR_PCT_PER_MM_S);
+// Vitesse mesurée filtrée de chaque roue (bruit de millis() et des ticks). Mise à jour à CHAQUE
+// cycle, même à l'arrêt, pour toujours suivre la vraie roue. Jamais remise à zéro entre deux
+// mouvements : resetRegulation() ne la touche pas.
+SpeedFilter leftSpeedFilter;
+SpeedFilter rightSpeedFilter;
 HeadingController headingController;  // ligne droite : garde l'angle à 0 (PI, logic/heading_controller.h)
 WheelCommand requested;  // {0, 0} : arrêt
 HeadingDebug lastHeading;  // dernier calcul du régulateur d'angle, pour le banc test_trajectoire
