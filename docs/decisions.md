@@ -779,3 +779,28 @@
   - le dépassement des rotations n'est pas supprimé, seulement rattrapé. La dernière rotation du carré
     n'a pas de ligne après elle : il reste son erreur (environ 4°) à l'arrivée ;
   - limite : le régulateur ne corrige que ce que voient les encodeurs. Un glissement caché reste invisible.
+
+### D026 — Une ligne droite de la mission vise son point, pas seulement le dernier cap voulu
+- **Date** : 30/11/2026
+- **Statut** : adoptée, à valider sur le vrai PAMI (mission douve `go g` / `go d`, puis avec un obstacle)
+- **Contexte** : avec D025, une ligne droite tient le **dernier cap voulu**. La mission avance sans
+  tourner quand l'écart avec la direction du point est sous `HEADING_TOLERANCE_DEG` (3°). Après un arrêt
+  pour obstacle (`stop()` met le cap voulu au cap actuel) ou un contournement, ce dernier cap voulu
+  pouvait être à 2 ou 3° du point : la ligne gardait cet écart, soit environ 65 mm à côté sur 1500 mm,
+  puis la mission devait ajouter un virage et une ligne (du temps perdu).
+- **Décision** :
+  - `MoveDecision` (`logic/next_move.h`) donne aussi `headingDeg` : la direction du point (DRIVE) ou
+    le cap à atteindre (TURN) ;
+  - nouvelle fonction `motion::driveOnHeading(distance, cap)` : fixe le cap voulu, puis avance.
+    `driveDistance` ne change pas (contournement, bancs) ;
+  - `mission.cpp` et le banc `test_parcours` utilisent `driveOnHeading` pour avancer vers un point ;
+  - logs `[MISS]` : cap voulu affiché avec le cap mesuré, et chaque décision (« Tourner de ... vers ... »,
+    « Avancer de ... vers ... ») ;
+  - tests : `test_missions`, direction donnée pour DRIVE (1,72° vers (1000, 30)) et pour TURN.
+- **Pourquoi** : la ligne rattrape le petit écart en chemin, comme elle rattrape déjà le dépassement
+  d'un virage (D025). Pas de virage en plus, donc pas de temps perdu.
+- **Conséquences** :
+  - `DRIVE_SPEED_MM_S` remise à 350 mm/s (D019) pour atteindre la douve dans les 9,5 s du labo
+    (à 250 : arrêt avant le point de virage). Le régulateur d'angle n'a été testé qu'à 200 mm/s :
+    à revérifier à 350, ainsi que la distance d'arrêt devant un obstacle ;
+  - au départ de la mission (cap voulu 0, point de virage droit devant), rien ne change.

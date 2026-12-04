@@ -404,12 +404,13 @@ void updateGoto(uint32_t nowMs) {
       Console.printf("[FSM] Etape %u/%u\n", runStepIndex + 1, runStepCount);
       break;
     case MoveAction::TURN:
-      Console.printf("[FSM] Tourner de %+.1f deg vers le point\n", next.value);
+      Console.printf("[FSM] Tourner de %+.1f deg vers le point (cap %.1f deg)\n", next.value, next.headingDeg);
       motion::turnAngle(next.value);
       break;
     case MoveAction::DRIVE:
-      Console.printf("[FSM] Avancer de %.0f mm\n", next.value);
-      motion::driveDistance(next.value);
+      // Comme la mission du match (D026) : la ligne vise le point.
+      Console.printf("[FSM] Avancer de %.0f mm vers %.1f deg\n", next.value, next.headingDeg);
+      motion::driveOnHeading(next.value, next.headingDeg);
       break;
   }
 }

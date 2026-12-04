@@ -24,8 +24,9 @@ void logPose(const char* message) {
     return;
   }
   const Pose pose = motion::pose();
-  Console.printf("[MISS] %s | x = %.0f mm, y = %.0f mm, cap = %.1f deg\n", message, pose.xMm,
-                 pose.yMm, pose.headingDeg);
+  // Cap voulu (D025, D026) : l'écart avec le cap mesuré montre si la ligne vise bien le point.
+  Console.printf("[MISS] %s | x = %.0f mm, y = %.0f mm, cap = %.1f deg (voulu %.1f deg)\n", message,
+                 pose.xMm, pose.yMm, pose.headingDeg, motion::targetHeading());
 }
 
 void nextStep() {
@@ -74,10 +75,18 @@ void update() {
       nextStep();
       break;
     case MoveAction::TURN:
+      if (DEBUG_LOGS) {
+        Console.printf("[MISS] Tourner de %+.1f deg (vers %.1f deg)\n", next.value, next.headingDeg);
+      }
       motion::turnAngle(next.value);
       break;
     case MoveAction::DRIVE:
-      motion::driveDistance(next.value);
+      // La ligne vise le point (D026), pas seulement le dernier cap voulu : après un arrêt pour
+      // obstacle ou un contournement, elle rattrape les quelques degrés d'écart en chemin.
+      if (DEBUG_LOGS) {
+        Console.printf("[MISS] Avancer de %.0f mm vers %.1f deg\n", next.value, next.headingDeg);
+      }
+      motion::driveOnHeading(next.value, next.headingDeg);
       break;
   }
 }

@@ -182,7 +182,12 @@ constexpr uint32_t MOTION_PERIOD_MS = 20;
 // puis l'étalonnage avec test_trajectoire (le glissement à l'arrêt grandit avec la vitesse).
 // Essai T015 fait (à 150 mm/s, la déviation reste, plus faible) : retour à 350 (D019). C'est aussi la
 // vitesse maximale du banc test_trajectoire (« v 150 » ou « v 350 » sans re-téléverser).
-constexpr float DRIVE_SPEED_MM_S = 200.0f;
+// Baissée à 200 par l'équipe pour régler le régulateur polaire (D025, T028), remise à 350 le 30/11/2026
+// pour la mission douve : à 200, la première ligne (1900 mm) dure à elle seule environ 10 s, et à 250
+// environ 8,2 s, pour 9,5 s de mouvement au labo (arrêt avant le point de virage). Le régulateur
+// d'angle n'a été testé qu'à 200 : à revérifier à 350 (test_trajectoire, « v 350 » puis « l 1000 »,
+// bilan [CAP]), ainsi que la distance d'arrêt devant un obstacle.
+constexpr float DRIVE_SPEED_MM_S = 350.0f;
 // Vitesse de chaque roue pendant une rotation sur place (baissée de 120 à 90 mm/s).
 // Inchangée : un virage de 51° ne dure que 0,7 s, aller plus vite ferait surtout glisser le cap.
 constexpr float TURN_SPEED_MM_S = 90.0f;
@@ -413,7 +418,7 @@ constexpr uint16_t ARM_TRIGGER_DISTANCE_MM = 60;
 // Immobile jusqu'à 5 s après le départ.
 constexpr uint32_t MATCH_MOVE_ALLOWED_MS = 5000;
 // Arrêt total à 14,5 s : 0,5 s de marge avant les 15 s, comme les 99,5 s d'Eurobot.
-constexpr uint32_t MATCH_STOP_MS = 14500;
+constexpr uint32_t MATCH_STOP_MS = 145000;
 // Départ (D013) et côté (D020) : taper une de ces commandes dans le moniteur (Wi-Fi ou USB), puis
 // Entrée. En minuscules ; majuscules et espaces ne comptent pas (« GO G » et « gog » marchent aussi).
 // - go g : PAMI GAUCHE (bord de table à sa gauche, centre à sa droite) ;

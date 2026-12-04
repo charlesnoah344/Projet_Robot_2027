@@ -34,6 +34,11 @@ void update(uint32_t nowMs, bool commandBlocked);
 // speedMmS : vitesse de croisière (DRIVE_SPEED_MM_S par défaut).
 void driveDistance(float distanceMm, float speedMmS = DRIVE_SPEED_MM_S);
 
+// Avance de distanceMm en tenant le cap headingDeg (repère de l'odométrie), qui devient le cap voulu.
+// Pour la mission (D026) : quand le PAMI est presque dans l'axe d'un point (moins de
+// HEADING_TOLERANCE_DEG), il avance sans tourner, et la ligne rattrape le petit écart en chemin.
+void driveOnHeading(float distanceMm, float headingDeg, float speedMmS = DRIVE_SPEED_MM_S);
+
 // Tourne sur place de angleDeg, compté depuis le cap ACTUEL. Positif = vers la gauche (sens inverse
 // des aiguilles d'une montre). Cap voulu ensuite : cap actuel + angleDeg.
 void turnAngle(float angleDeg);

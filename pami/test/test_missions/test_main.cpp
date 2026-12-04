@@ -75,6 +75,23 @@ void test_moat_second_leg_turns_toward_center() {
   TEST_ASSERT_FLOAT_WITHIN(1.0f, 282.8f, drive.value);
 }
 
+// D026 : presque dans l'axe (1,7° d'écart, sous la tolérance de 3°), on avance sans tourner, mais la
+// décision donne la direction exacte du point : la ligne droite visera le point, pas le cap actuel.
+void test_drive_decision_gives_bearing_to_point() {
+  const Pose start = Pose();  // (0, 0), cap 0
+  const MoveDecision drive = decideNextMove(gotoPoint(1000.0f, 30.0f), start);
+  TEST_ASSERT_EQUAL(MoveAction::DRIVE, drive.action);
+  TEST_ASSERT_FLOAT_WITHIN(0.05f, 1.72f, drive.headingDeg);
+}
+
+// D026 : une rotation donne aussi le cap à atteindre (la direction du point).
+void test_turn_decision_gives_bearing_to_point() {
+  const Pose start = Pose();
+  const MoveDecision turn = decideNextMove(gotoPoint(0.0f, 500.0f), start);
+  TEST_ASSERT_EQUAL(MoveAction::TURN, turn.action);
+  TEST_ASSERT_FLOAT_WITHIN(0.01f, 90.0f, turn.headingDeg);
+}
+
 // ---------- Miroir gauche / droite ----------
 
 void test_left_side_keeps_step() {
@@ -116,6 +133,8 @@ int runAllTests() {
   RUN_TEST(test_moat_steps_for_right);
   RUN_TEST(test_moat_first_leg_is_straight);
   RUN_TEST(test_moat_second_leg_turns_toward_center);
+  RUN_TEST(test_drive_decision_gives_bearing_to_point);
+  RUN_TEST(test_turn_decision_gives_bearing_to_point);
   RUN_TEST(test_left_side_keeps_step);
   RUN_TEST(test_right_side_mirrors_step);
   RUN_TEST(test_detour_goes_toward_center);

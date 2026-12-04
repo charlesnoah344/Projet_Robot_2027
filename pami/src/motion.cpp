@@ -246,6 +246,16 @@ void driveDistance(float distanceMm, float speedMmS) {
   cruiseSpeedMmS = fminf(speedMmS, DRIVE_SPEED_MM_S);
 }
 
+void driveOnHeading(float distanceMm, float headingDeg, float speedMmS) {
+  if (faulty || distanceMm <= 0.0f) {
+    return;  // rien à faire : on ne touche pas non plus au cap voulu
+  }
+  // La ligne tiendra ce cap, et non le dernier cap voulu (D026). La mission n'appelle cette fonction
+  // que pour un écart de quelques degrés (HEADING_TOLERANCE_DEG) : au-delà, elle tourne d'abord.
+  targetHeadingDeg = normalizeDeg(headingDeg);
+  driveDistance(distanceMm, speedMmS);
+}
+
 void turnAngle(float angleDeg) {
   if (faulty) {
     return;
